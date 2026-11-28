@@ -65,6 +65,9 @@ def make_one(i, domain, method, opt, seed, backgrounds, bank, counts, sizes, out
         if x1 - x0 >= 2 and y1 - y0 >= 2:
             lines.append(f"{c} {(x0 + x1) / 2 / w:.6f} {(y0 + y1) / 2 / h:.6f} {(x1 - x0) / w:.6f} {(y1 - y0) / h:.6f}\n")
     (out / "labels" / f"{name}.txt").write_text("".join(lines))
+    # which boxes were pasted (pixels, xyxy), for the realism metrics (scripts/realism.py)
+    (out / "added" / f"{name}.txt").write_text(
+        "".join(f"{c} {x0} {y0} {x1} {y1}\n" for c, x0, y0, x1, y1 in labels[len(existing):]))
     return len(labels) - len(existing)
 
 
@@ -88,6 +91,7 @@ def main():
     out = DATA / args.domain / "synth" / name / f"s{args.seed}_p{pct}"
     (out / "images").mkdir(parents=True, exist_ok=True)
     (out / "labels").mkdir(parents=True, exist_ok=True)
+    (out / "added").mkdir(parents=True, exist_ok=True)
 
     with Pool(args.workers) as pool:
         bank = [o for objs in pool.map(partial(bank_one, args.domain), real) for o in objs]
