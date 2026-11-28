@@ -24,8 +24,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import torch
-from PIL import Image  # diffusers reads numpy inputs as [0, 1] floats; pass PIL
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
@@ -64,6 +62,15 @@ def main():
     ap.add_argument("--verify", default="judge", choices=["judge", "detector"])
     ap.add_argument("--steps", type=int, default=20)
     ap.add_argument("--guidance", type=float, default=4.0)
+    ap.add_argument("--judge-recall", type=float, default=0.9, choices=[0.5, 0.7, 0.8, 0.9],
+                    help="judge threshold that accepts this fraction of real val objects; lower is stricter")
+    ap.add_argument("--realism-filter", action="store_true",
+                    help="also reject objects the real-vs-generated judge (train_realism_judge.py) finds fake")
+    ap.add_argument("--margin", type=int, default=0,
+                    help="px kept between a new box and any non-seafloor pixel (nadir, water column, edges)")
+    ap.add_argument("--gen-tag", default="", help="generator folder variant, e.g. all_s0_p100_v2r16")
+    ap.add_argument("--ckpt", default="", help="generator checkpoint, e.g. step6000 (default: final)")
+    ap.add_argument("--name", default="", help="suffix of the output synth folder, for variants")
     ap.add_argument("--workers", type=int, default=0, help="accepted for scripts/slurm/array.sh; unused")
     args = ap.parse_args()
 
@@ -73,10 +80,12 @@ def main():
     split = REPO / "data" / "splits" / args.domain / ("train.txt" if pct == 100 else f"train_s{args.seed}_p{pct}.txt")
     real = [DATA / args.domain / "images" / f for f in split.read_text().split()]
     name = (("inpaint" if args.model == "diffusion" else "inpaint-gan")
-            + ("-noverify" if args.no_verify else "" if args.verify == "judge" else "-det"))
+            + ("-noverify" if args.no_verify else "" if args.verify == "judge" else "-det")
+            + (f"-{args.name}" if args.name else ""))
     out = DATA / args.domain / "synth" / name / f"s{args.seed}_p{pct}"
     (out / "images").mkdir(parents=True, exist_ok=True)
     (out / "labels").mkdir(parents=True, exist_ok=True)
+    (out / "generated").mkdir(parents=True, exist_ok=True)
 
     # Subset statistics: objects per positive image, class frequencies, box sizes per (class, image size).
     counts, classes, sizes = [], [], {}
@@ -89,54 +98,22 @@ def main():
             classes.append(c)
             sizes.setdefault((c, f"{w}x{h}"), []).append((x1 - x0, y1 - y0))
 
-    tag = "all_s0_p100" if args.generator == "all" else f"{args.domain}_s{args.seed}_p{pct}"
-    if args.model == "diffusion":
-        from diffusers import DPMSolverMultistepScheduler, StableDiffusionInpaintPipeline
-        pipe = StableDiffusionInpaintPipeline.from_pretrained(
-            "stable-diffusion-v1-5/stable-diffusion-inpainting", variant="fp16", torch_dtype=torch.float16,
-            safety_checker=None).to("cuda")
-        pipe.scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config)
-        pipe.load_lora_weights(SCRATCH / "inpaint_lora" / tag,
-                               weight_name="pytorch_lora_weights.safetensors")  # required in offline mode
-        pipe.set_progress_bar_config(disable=True)
-    else:
-        sys.path.insert(0, str(REPO / "scripts"))
-        import train_gan_inpaint as tg
-        from train_inpaint import CLASSES, global_class
-        n_cls = len(CLASSES)
-        G = tg.load_networks().define_G(2 + n_cls, 1, 64, "unet_256", norm="batch", use_dropout=True).cuda()
-        G.load_state_dict(torch.load(SCRATCH / "inpaint_gan" / tag / "generator.pt", map_location="cuda"))
-        G.eval()
-    detector = judge = None
+    tag = args.gen_tag or ("all_s0_p100" if args.generator == "all" else f"{args.domain}_s{args.seed}_p{pct}")
+    from synth.generators import Inpainter
+    gen = Inpainter(args.model, tag, args.ckpt, args.steps, args.guidance, args.seed)
+    detector = judge = realism = None
     if not args.no_verify and args.verify == "judge":
         from synth.judge import Judge
         judge = Judge(SCRATCH / "judge" / f"{args.domain}_s0_p100", device="cuda")  # per-domain judge, full train split
+        judge_thr = judge.meta["thresholds"][f"{args.judge_recall:g}"]
+        if args.realism_filter:
+            realism = Judge(SCRATCH / "realism_judge" / args.domain, device="cuda")
     elif not args.no_verify:
         run = f"{args.domain}_r{pct}_none_augon_yolon_s{args.seed}"
         detector = YOLO(str(SCRATCH / "runs" / run / "train" / "weights" / "best.pt"))
-    gen = torch.Generator("cuda").manual_seed(args.seed)
 
     def inpaint(gray, box, c, starboard):
-        h, w = gray.shape
-        win = ip.window(box, w, h)
-        img = ip.crop(gray, win, starboard)
-        mask = ip.mask_in_window(box, win, starboard)
-        if args.model == "diffusion":
-            res = pipe(prompt=ip.prompt(args.domain, NAMES[args.domain][c]), image=Image.fromarray(img).convert("RGB"),
-                       mask_image=Image.fromarray((mask * 255).astype(np.uint8)), height=ip.RES, width=ip.RES,
-                       num_inference_steps=args.steps, guidance_scale=args.guidance, generator=gen,
-                       output_type="np").images[0].mean(2)
-        else:  # pix2pix works at 256: downscale the window, generate, upscale back
-            r = tg.RES
-            im_t = torch.tensor(cv2.resize(img, (r, r), interpolation=cv2.INTER_AREA) / 127.5 - 1,
-                                dtype=torch.float32)[None, None].cuda()
-            m_t = torch.tensor(cv2.resize(mask, (r, r), interpolation=cv2.INTER_NEAREST))[None, None].cuda()
-            with torch.no_grad():
-                g = G(tg.gen_input(im_t, m_t, torch.tensor([global_class(args.domain, c)], device="cuda"), n_cls))
-            res = cv2.resize(((g[0, 0].cpu().numpy() + 1) / 2).astype(np.float32), (ip.RES, ip.RES),
-                             interpolation=cv2.INTER_LINEAR)
-        ip.uncrop(gray, res * 255, mask, win, starboard)
-        return win
+        return gen.inpaint(gray, box, args.domain, c, starboard)
 
     n = math.ceil(len(real) * args.count_ratio)
     tried = accepted = 0
@@ -148,6 +125,10 @@ def main():
         h, w = gray.shape
         ui = cv2.imread(str(DATA / args.domain / "uimask" / bg.name), cv2.IMREAD_GRAYSCALE) if args.domain == "aquascan" else None
         swath = analyze(gray, None if ui is None else ui > 0)
+        floor = swath.seafloor
+        if args.margin:  # erode: keep boxes away from nadir, the water column, UI and the swath edges
+            k = 2 * args.margin + 1
+            floor = cv2.erode(floor.astype(np.uint8), np.ones((k, k), np.uint8), borderValue=0) > 0
         existing = read_boxes(DATA / args.domain / "labels" / f"{bg.stem}.txt", w, h)
         occupied = np.zeros((h, w), bool)
         for _, x0, y0, x1, y1 in existing:
@@ -159,7 +140,7 @@ def main():
             c = classes[rng.randrange(len(classes))]
             pool = sizes.get((c, f"{w}x{h}")) or [s for (cc, _), v in sizes.items() if cc == c for s in v]
             bw, bh = pool[rng.randrange(len(pool))]
-            ys, xs = np.nonzero(swath.seafloor[: h - bh, : w - bw])
+            ys, xs = np.nonzero(floor[: h - bh, : w - bw])
             for _ in range(100):
                 if not len(xs):
                     break
@@ -167,7 +148,7 @@ def main():
                 x, y = int(xs[j]), int(ys[j])
                 # keep the whole inpainting window clear of other objects, so they are never redrawn
                 wx, wy, side = ip.window((x, y, x + bw, y + bh), w, h)
-                if swath.seafloor[y:y + bh, x:x + bw].all() and not occupied[wy:wy + side, wx:wx + side].any():
+                if floor[y:y + bh, x:x + bw].all() and not occupied[wy:wy + side, wx:wx + side].any():
                     occupied[wy:wy + side, wx:wx + side] = True
                     pending.append(((x, y, x + bw, y + bh), c, swath.side(x + bw / 2) > 0))
                     break
@@ -187,7 +168,7 @@ def main():
             still = []
             for (box, c, sb), (wx, wy, side) in zip(pending, wins):
                 if judge:
-                    ok = judge.accept(gray, box, sb)
+                    ok = judge.prob(gray, box, sb) >= judge_thr and (realism is None or realism.accept(gray, box, sb))
                 else:
                     ok = ip.signal_to_noise(gray, box) >= MIN_SNR and any(iou(box, p) >= 0.5 for p in preds)
                 if ok:
@@ -202,10 +183,13 @@ def main():
         lines = [f"{c} {(x0 + x1) / 2 / w:.6f} {(y0 + y1) / 2 / h:.6f} {(x1 - x0) / w:.6f} {(y1 - y0) / h:.6f}\n"
                  for c, x0, y0, x1, y1 in existing + new]
         (out / "labels" / f"syn_{i:05d}.txt").write_text("".join(lines))
+        # which boxes were generated (pixels, xyxy): realism metrics and the realism judge need them
+        (out / "generated" / f"syn_{i:05d}.txt").write_text(
+            "".join(f"{c} {x0} {y0} {x1} {y1}\n" for c, x0, y0, x1, y1 in new))
         if i % 50 == 0:
             print(f"{i}/{n} attempts {tried} accepted {accepted}", flush=True)
 
-    stats = {"images": n, "inpaint_attempts": tried, "accepted": accepted,
+    stats = {"images": n, "judge_threshold": judge_thr if judge else None, "inpaint_attempts": tried, "accepted": accepted,
              "acceptance_rate": accepted / max(tried, 1), **vars(args)}
     (out / "stats.json").write_text(json.dumps(stats, indent=2))
     print(json.dumps(stats))
