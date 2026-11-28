@@ -19,17 +19,19 @@ def main():
     ap.add_argument("--real", type=float)
     ap.add_argument("--model")
     ap.add_argument("--metric", default="map50")
+    ap.add_argument("--split", default="test", choices=["test", "val"],
+                    help="val for development decisions (runs without val metrics are skipped)")
     args = ap.parse_args()
 
     runs = [json.loads(p.read_text()) for p in (REPO / "results").glob("*.json")]
-    runs = [r for r in runs if (args.real is None or r["real"] == args.real)
+    runs = [r for r in runs if args.split in r and (args.real is None or r["real"] == args.real)
             and (args.model is None or r["model"] == args.model)]
     cells = defaultdict(dict)  # (domain, real, model) -> config -> {seed: value}
     for r in runs:
         cfg = (r["synth_dir"] + (f"x{r['ratio']:g}" if r["synth"] != "none" else "")
                + ("/ONLY" if r.get("synth_only") else "")
                + ("/PRE" if r.get("schedule") == "pretrain" else "") + f"/aug{r['aug']}")
-        cells[(r["domain"], r["real"], r["model"])].setdefault(cfg, {})[r["seed"]] = r["test"][args.metric]
+        cells[(r["domain"], r["real"], r["model"])].setdefault(cfg, {})[r["seed"]] = r[args.split][args.metric]
 
     for key in sorted(cells):
         print(f"\n== {key[0]}  real={key[1]}  model={key[2]}  metric={args.metric}")
