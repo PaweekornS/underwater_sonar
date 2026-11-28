@@ -58,7 +58,10 @@ def main():
     ap.add_argument("--real", type=float, default=1.0)
     ap.add_argument("--steps", type=int, default=20000)
     ap.add_argument("--batch", type=int, default=16)
+    ap.add_argument("--save-every", type=int, default=0, help="also save generator checkpoints every N steps")
     ap.add_argument("--lambda-l1", type=float, default=100.0)
+    ap.add_argument("--gan-mode", default="vanilla", choices=["vanilla", "lsgan"])
+    ap.add_argument("--name", default="", help="suffix of the output folder, for variants (e.g. lsgan_l10)")
     ap.add_argument("--workers", type=int, default=0, help="accepted for scripts/slurm/array.sh; unused")
     args = ap.parse_args()
 
@@ -69,7 +72,7 @@ def main():
     for d in (NAMES if args.domain == "all" else [args.domain]):
         split = REPO / "data" / "splits" / d / ("train.txt" if pct == 100 else f"train_s{args.seed}_p{pct}.txt")
         examples += build_examples(d, split.read_text().split())
-    out = SCRATCH / "inpaint_gan" / f"{args.domain}_s{args.seed}_p{pct}"
+    out = SCRATCH / "inpaint_gan" / (f"{args.domain}_s{args.seed}_p{pct}" + (f"_{args.name}" if args.name else ""))
     out.mkdir(parents=True, exist_ok=True)
     n_cls = len(CLASSES)  # conditioning over (domain, class) pairs
     in_nc = 2 + n_cls
@@ -80,7 +83,7 @@ def main():
     dev = "cuda"
     G = networks.define_G(in_nc, 1, 64, "unet_256", norm="batch", use_dropout=True).to(dev)
     D = networks.define_D(in_nc + 1, 64, "basic", norm="batch").to(dev)
-    gan_loss = networks.GANLoss("vanilla").to(dev)
+    gan_loss = networks.GANLoss(args.gan_mode).to(dev)
     opt_g = torch.optim.Adam(G.parameters(), lr=2e-4, betas=(0.5, 0.999))
     opt_d = torch.optim.Adam(D.parameters(), lr=2e-4, betas=(0.5, 0.999))
 
@@ -107,6 +110,8 @@ def main():
         l1 = F.l1_loss(fake, real)
         (adv + args.lambda_l1 * l1).backward()
         opt_g.step()
+        if args.save_every and step % args.save_every == 0 and step < args.steps:
+            torch.save(G.state_dict(), out / f"generator_step{step}.pt")
         if step % 1000 == 0 or step == 1:
             print(f"step {step} d {d_loss.item():.3f} g_adv {adv.item():.3f} l1 {l1.item():.4f}", flush=True)
 
@@ -119,7 +124,7 @@ def main():
         cv2.imwrite(str(out / "samples.png"), grid)
     (out / "meta.json").write_text(json.dumps({**vars(args), "n_objects": len(examples), "res": RES,
                                                "pix2pix_commit": commit, "netG": "unet_256", "netD": "basic",
-                                               "gan_mode": "vanilla", "norm": "batch"}, indent=2))
+                                               "norm": "batch"}, indent=2))
 
 
 if __name__ == "__main__":

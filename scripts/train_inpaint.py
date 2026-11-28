@@ -90,6 +90,8 @@ def main():
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--name", default="", help="suffix of the output folder, for variants (e.g. r32)")
+    ap.add_argument("--save-every", type=int, default=0, help="also save LoRA checkpoints every N steps")
     ap.add_argument("--workers", type=int, default=0, help="accepted for scripts/slurm/array.sh; unused")
     args = ap.parse_args()
 
@@ -102,7 +104,7 @@ def main():
     for d in (NAMES if args.domain == "all" else [args.domain]):
         split = REPO / "data" / "splits" / d / ("train.txt" if pct == 100 else f"train_s{args.seed}_p{pct}.txt")
         examples += build_examples(d, split.read_text().split())
-    out = SCRATCH / "inpaint_lora" / f"{args.domain}_s{args.seed}_p{pct}"
+    out = SCRATCH / "inpaint_lora" / (f"{args.domain}_s{args.seed}_p{pct}" + (f"_{args.name}" if args.name else ""))
     out.mkdir(parents=True, exist_ok=True)
     print(f"{len(examples)} objects -> {out}")
 
@@ -147,6 +149,9 @@ def main():
         opt.step()
         if step % 250 == 0 or step == 1:
             print(f"step {step} loss {loss.item():.4f}", flush=True)
+        if args.save_every and step % args.save_every == 0 and step < args.steps:
+            StableDiffusionInpaintPipeline.save_lora_weights(out / f"step{step}",
+                                                             unet_lora_layers=get_peft_model_state_dict(unet))
 
     StableDiffusionInpaintPipeline.save_lora_weights(out, unet_lora_layers=get_peft_model_state_dict(unet))
     (out / "meta.json").write_text(json.dumps({**vars(args), "n_objects": len(examples), "base": BASE}, indent=2))
