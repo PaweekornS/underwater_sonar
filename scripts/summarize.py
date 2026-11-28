@@ -27,7 +27,8 @@ def main():
     cells = defaultdict(dict)  # (domain, real, model) -> config -> {seed: value}
     for r in runs:
         cfg = (r["synth_dir"] + (f"x{r['ratio']:g}" if r["synth"] != "none" else "")
-               + ("/ONLY" if r.get("synth_only") else "") + f"/aug{r['aug']}")
+               + ("/ONLY" if r.get("synth_only") else "")
+               + ("/PRE" if r.get("schedule") == "pretrain" else "") + f"/aug{r['aug']}")
         cells[(r["domain"], r["real"], r["model"])].setdefault(cfg, {})[r["seed"]] = r["test"][args.metric]
 
     for key in sorted(cells):
@@ -36,9 +37,9 @@ def main():
         for cfg, by_seed in sorted(cfgs.items()):
             v = np.array(list(by_seed.values()))
             print(f"  {cfg:28s} n={len(v)}  {v.mean():.3f} ± {v.std(ddof=1) if len(v) > 1 else 0:.3f}")
-        ours = [c for c in cfgs if c.startswith("ours")]
-        for o in ours:
-            for base in [c for c in cfgs if not c.startswith("ours")]:
+        base = "none/augon"  # every config against config 2 (real + standard augmentation)
+        for o in [c for c in cfgs if c != base and base in cfgs]:
+            if True:
                 seeds = sorted(set(cfgs[o]) & set(cfgs[base]))
                 if len(seeds) >= 2:
                     a = np.array([cfgs[o][s] for s in seeds])
