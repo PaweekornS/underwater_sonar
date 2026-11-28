@@ -28,7 +28,7 @@ from synth.geometry import ui_text_mask  # noqa: E402
 REPO = Path(__file__).resolve().parents[1]
 SPLIT_SEED = 0
 SUBSET_SEEDS = range(5)
-SUBSET_PCTS = (10, 25, 50)
+SUBSET_PCTS = (5, 10, 15, 25, 50)
 HASH_DIST = 6  # pHash Hamming distance at or below which two images count as near-duplicates
 
 DOMAINS = {
@@ -134,7 +134,7 @@ def drop_train_leaks(items, clusters):
 
 
 def nested_subsets(train):
-    """Per seed: shuffle each stratum once and take prefixes, so 10% is inside 25% is inside 50%."""
+    """Per seed: shuffle each stratum once and take prefixes, so 5% is inside 10% is inside 15% is inside 25% is inside 50%."""
     out = {}
     by_stratum = defaultdict(list)
     for it in train:
@@ -217,7 +217,8 @@ def main():
             (split_dir / f"{s}.txt").write_text("\n".join(ids) + "\n")
         train = [it for it in items if it["split"] == "train"]
         ext = {it["id"]: ".png" for it in items}
-        for (seed, pct), ids in nested_subsets(train).items():
+        # mine_leaky is a one-off leakage check on the full split only, so it gets no low-data subsets.
+        for (seed, pct), ids in (nested_subsets(train) if dom != "mine_leaky" else {}).items():
             (split_dir / f"train_s{seed}_p{pct}.txt").write_text("\n".join(i + ext[i] for i in ids) + "\n")
 
         cluster_sizes = Counter(clusters)

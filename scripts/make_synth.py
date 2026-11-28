@@ -72,7 +72,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--domain", required=True)
     ap.add_argument("--seed", type=int, required=True)
-    ap.add_argument("--real", type=float, required=True, choices=[0.1, 0.25, 0.5, 1.0])
+    ap.add_argument("--real", type=float, required=True, choices=[0.05, 0.1, 0.15, 0.25, 0.5, 1.0])
     ap.add_argument("--method", required=True,
                     help='naive | ours | box-<steps> with steps from synth.compose.BOX_STEPS, e.g. box-sea-mirror')
     ap.add_argument("--ablate", default="", choices=["", *COMPONENTS, "featherblend"],
