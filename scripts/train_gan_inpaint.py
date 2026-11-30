@@ -30,9 +30,10 @@ import torch.nn.functional as F
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO))
-from train_inpaint import CLASSES, NAMES, SCRATCH, build_examples, sample  # noqa: E402
+from train_inpaint import CLASSES, NAMES, build_examples, sample  # noqa: E402
+from synth.paths import ARTIFACTS  # noqa: E402
 
-PIX2PIX = SCRATCH / "ext" / "pix2pix"   # git clone https://github.com/junyanz/pytorch-CycleGAN-and-pix2pix
+PIX2PIX = ARTIFACTS / "ext" / "pix2pix"   # git clone https://github.com/junyanz/pytorch-CycleGAN-and-pix2pix
 RES = 256
 
 
@@ -72,7 +73,7 @@ def main():
     for d in (NAMES if args.domain == "all" else [args.domain]):
         split = REPO / "data" / "splits" / d / ("train.txt" if pct == 100 else f"train_s{args.seed}_p{pct}.txt")
         examples += build_examples(d, split.read_text().split())
-    out = SCRATCH / "inpaint_gan" / (f"{args.domain}_s{args.seed}_p{pct}" + (f"_{args.name}" if args.name else ""))
+    out = ARTIFACTS / "inpaint_gan" / (f"{args.domain}_s{args.seed}_p{pct}" + (f"_{args.name}" if args.name else ""))
     out.mkdir(parents=True, exist_ok=True)
     n_cls = len(CLASSES)  # conditioning over (domain, class) pairs
     in_nc = 2 + n_cls

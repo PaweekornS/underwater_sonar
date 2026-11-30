@@ -26,6 +26,7 @@ sys.path.insert(0, str(REPO))
 from synth import judge as jd  # noqa: E402
 from synth.bank import read_boxes  # noqa: E402
 from synth.geometry import analyze  # noqa: E402
+from synth.paths import ARTIFACTS  # noqa: E402
 
 SCRATCH = Path("/scratch/lt200304-dipmt/paweekorn")
 DATA = SCRATCH / "data"
@@ -94,7 +95,7 @@ def main():
     pct = round(args.real * 100)
     split_dir = REPO / "data" / "splits" / args.domain
     train_files = (split_dir / ("train.txt" if pct == 100 else f"train_s{args.seed}_p{pct}.txt")).read_text().split()
-    out = SCRATCH / "judge" / f"{args.domain}_s{args.seed}_p{pct}"
+    out = ARTIFACTS / "judge" / f"{args.domain}_s{args.seed}_p{pct}"
     xtr, ytr = collect(args.domain, train_files, rng) if not args.calibrate_only else ([], np.zeros(0))
     xva, yva = collect(args.domain, (split_dir / "val.txt").read_text().split(), random.Random(1234))
     print(f"train {int(ytr.sum())} pos / {int((ytr == 0).sum())} neg, val {int(yva.sum())} pos / {int((yva == 0).sum())} neg",

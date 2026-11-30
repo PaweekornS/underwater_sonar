@@ -30,6 +30,7 @@ sys.path.insert(0, str(REPO))
 from synth import inpaint as ip  # noqa: E402
 from synth.bank import read_boxes  # noqa: E402
 from synth.geometry import analyze  # noqa: E402
+from synth.paths import ARTIFACTS  # noqa: E402
 
 SCRATCH = Path("/scratch/lt200304-dipmt/paweekorn")
 DATA = SCRATCH / "data"
@@ -104,10 +105,10 @@ def main():
     detector = judge = realism = None
     if not args.no_verify and args.verify == "judge":
         from synth.judge import Judge
-        judge = Judge(SCRATCH / "judge" / f"{args.domain}_s0_p100", device="cuda")  # per-domain judge, full train split
+        judge = Judge(ARTIFACTS / "judge" / f"{args.domain}_s0_p100", device="cuda")  # per-domain judge, full train split
         judge_thr = judge.meta["thresholds"][f"{args.judge_recall:g}"]
         if args.realism_filter:
-            realism = Judge(SCRATCH / "realism_judge" / args.domain, device="cuda")
+            realism = Judge(ARTIFACTS / "realism_judge" / args.domain, device="cuda")
     elif not args.no_verify:
         run = f"{args.domain}_r{pct}_none_augon_yolon_s{args.seed}"
         detector = YOLO(str(SCRATCH / "runs" / run / "train" / "weights" / "best.pt"))

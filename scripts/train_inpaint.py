@@ -27,6 +27,7 @@ sys.path.insert(0, str(REPO))
 from synth import inpaint as ip  # noqa: E402
 from synth.bank import read_boxes  # noqa: E402
 from synth.geometry import analyze  # noqa: E402
+from synth.paths import ARTIFACTS  # noqa: E402
 
 SCRATCH = Path("/scratch/lt200304-dipmt/paweekorn")
 DATA = SCRATCH / "data"
@@ -104,7 +105,7 @@ def main():
     for d in (NAMES if args.domain == "all" else [args.domain]):
         split = REPO / "data" / "splits" / d / ("train.txt" if pct == 100 else f"train_s{args.seed}_p{pct}.txt")
         examples += build_examples(d, split.read_text().split())
-    out = SCRATCH / "inpaint_lora" / (f"{args.domain}_s{args.seed}_p{pct}" + (f"_{args.name}" if args.name else ""))
+    out = ARTIFACTS / "inpaint_lora" / (f"{args.domain}_s{args.seed}_p{pct}" + (f"_{args.name}" if args.name else ""))
     out.mkdir(parents=True, exist_ok=True)
     print(f"{len(examples)} objects -> {out}")
 

@@ -22,8 +22,9 @@ import torch.nn.functional as F
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "scripts"))
-from realism import DATA, SCRATCH, real_objects, synth_objects  # noqa: E402
+from realism import DATA, real_objects, synth_objects  # noqa: E402
 from synth import judge as jd  # noqa: E402
+from synth.paths import ARTIFACTS  # noqa: E402
 
 KEEP_REAL = 0.5
 
@@ -84,7 +85,7 @@ def main():
     model.load_state_dict(best[1])
     s = scores(Xva)
     thr = float(np.quantile(s[yva == 1], 1 - KEEP_REAL))
-    out = SCRATCH / "realism_judge" / args.domain
+    out = ARTIFACTS / "realism_judge" / args.domain
     out.mkdir(parents=True, exist_ok=True)
     torch.save(best[1], out / "judge.pt")
     meta = {**vars(args), "val_auc": best[0], "threshold": thr, "keep_real": KEEP_REAL,

@@ -13,9 +13,9 @@ import torch
 from PIL import Image  # diffusers reads numpy inputs as [0, 1] floats; pass PIL
 
 from synth import inpaint as ip
+from synth.paths import ARTIFACTS
 
 REPO = Path(__file__).resolve().parents[1]
-SCRATCH = Path("/scratch/lt200304-dipmt/paweekorn")
 BASE = "stable-diffusion-v1-5/stable-diffusion-inpainting"
 
 
@@ -33,7 +33,7 @@ class Inpainter:
             self.pipe = StableDiffusionInpaintPipeline.from_pretrained(
                 BASE, variant="fp16", torch_dtype=dtype, safety_checker=None).to(device)
             self.pipe.scheduler = DPMSolverMultistepScheduler.from_config(self.pipe.scheduler.config)
-            self.pipe.load_lora_weights(SCRATCH / "inpaint_lora" / tag / ckpt,
+            self.pipe.load_lora_weights(ARTIFACTS / "inpaint_lora" / tag / ckpt,
                                         weight_name="pytorch_lora_weights.safetensors")  # required offline
             self.pipe.set_progress_bar_config(disable=True)
             self.gen = torch.Generator(device).manual_seed(seed)
@@ -42,7 +42,7 @@ class Inpainter:
             self.tg = tg
             self.G = tg.load_networks().define_G(2 + self.n_cls, 1, 64, "unet_256", norm="batch",
                                                  use_dropout=True).to(device)
-            weights = SCRATCH / "inpaint_gan" / tag / (f"generator_{ckpt}.pt" if ckpt else "generator.pt")
+            weights = ARTIFACTS / "inpaint_gan" / tag / (f"generator_{ckpt}.pt" if ckpt else "generator.pt")
             self.G.load_state_dict(torch.load(weights, map_location=device))
             self.G.eval()
 
