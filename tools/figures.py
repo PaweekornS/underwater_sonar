@@ -142,8 +142,54 @@ def table_realism(realism, out):
     (out / "table_realism.tex").write_text(head + "\n" + "\n".join(rows) + "\n" + r"\bottomrule" + "\n" + r"\end{tabular}" + "\n")
 
 
+def write_table(out, name, spec, header, rows):
+    body = [r"\begin{tabular}{" + spec + "}", r"\toprule", header + r" \\", r"\midrule", *rows, r"\bottomrule",
+            r"\end{tabular}"]
+    (out / name).write_text("\n".join(body) + "\n")
+
+
+def table_data(splits, out):
+    """Images (empty images) and objects per split, from data/splits/<domain>/report.json."""
+    rows = []
+    for d in DOMAINS:
+        sp = json.loads((Path(splits) / d / "report.json").read_text())["splits"]
+        cells = []
+        for s in ("train", "val", "test"):
+            n, e, b = sp[s]["images"], sp[s]["empty"], sum(sp[s]["boxes"].values())
+            cells.append(f"{n} ({e}) / {b}" if e else f"{n} / {b}")
+        rows.append(f"{LABEL[d]} & {N_CLASSES[d]} & " + " & ".join(cells) + r" \\")
+    write_table(out, "table_data.tex", "lcccc", r"Dataset & Cls. & Train & Val & Test", rows)
+
+
+FORWARD = [("none", "Real + aug."), ("naivex1", "Copy-paste"), ("box-seax1", "+ seafloor placement"),
+           ("box-sea-mirrorx1", "+ shadow away from nadir"), ("box-sea-mirror-rangex1", "+ range-consistent"),
+           ("box-sea-mirror-range-blendx1", "+ blending"), ("oursx1", "Signature cut + physics")]
+
+
+def table_forward(cells, out, real=0.25):
+    """Forward selection of physics steps at 25% real: test mAP50 change over the baseline."""
+    rows = []
+    for cfg, name in FORWARD:
+        cols = []
+        for d in DOMAINS:
+            if cfg == "none":
+                v = np.array([r["test"]["map50"] for r in cells.get((d, real, "none"), {}).values()])
+                cols.append(f"{v.mean():.3f}" if len(v) else "--")
+                continue
+            a, b = paired(cells, d, real, cfg)
+            if len(a) < 2:
+                cols.append("--")
+                continue
+            p = ttest_rel(a, b).pvalue
+            diff = (a - b).mean()
+            cols.append(f"{'+' if diff >= 0 else '$-$'}{abs(diff):.3f}{'$^*$' if p < 0.05 else ''}")
+        rows.append(f"{name} & " + " & ".join(cols) + r" \\")
+    write_table(out, "table_forward.tex", "lccc", r"Method & Cylinder2 & AquaScan-1K & Mine", rows)
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--splits", default="data/splits")
     ap.add_argument("--results", default="results")
     ap.add_argument("--out", default="paper/figs")
     args = ap.parse_args()
@@ -154,6 +200,8 @@ def main():
     fig_realism(cells, Path(args.results) / "realism", out)
     table_main(cells, out)
     table_realism(Path(args.results) / "realism", out)
+    table_data(args.splits, out)
+    table_forward(cells, out)
     print("written to", out)
 
 
