@@ -67,10 +67,12 @@ Not reported, diagnostics only:
 ### 2026-11-27/28: gain vs. data size (naive − baseline, mAP50, 5 seeds; 25% has 3 seeds)
 | Domain | 5% | 10% | 15% | 25% | 50% | 100% |
 |---|---|---|---|---|---|---|
-| Cylinder2 | running | +.084 | running | +.007 | −.001 | −.002 |
-| AquaScan | running | −.007 | running | +.016 | −.029 | −.038 |
-| Mine | running | −.029 | running | −.013 | −.015 | −.086 |
+| Cylinder2 | −.013 | +.084 | +.016 | +.007 | −.001 | −.002 |
+| AquaScan | −.042 | −.007 | +.006 | +.016 | −.029 | −.038 |
+| Mine | −.016 | −.029 | +.036 | −.013 | −.015 | −.086 |
 - The 5% and 15% runs failed silently on 2026-11-28 (the conda env was not active in the jobs) and were resubmitted.
+- Objects at 5% / 15%: Cylinder2 17 / 50, AquaScan about 38 / 114, Mine about 15 / 45.
+- Only one point is significant: Cylinder2 at 10% (p=.001). Every other point is within noise (all p > .18). At 5% even naive does not help, because the baseline is too weak there (Cylinder2 .181, Mine .094) to gain from more of the same few objects. There is **no clean threshold**: the "helps at very little data" claim rests on a single point and must be stated carefully.
 
 ### 2026-11-28: realism judge (real vs. generated object patches)
 - Trained on real train objects against generated objects (seed 0 sets); validated on real val against generated seed-1 objects.
@@ -93,4 +95,47 @@ Not reported, diagnostics only:
 - Develop on val, report on test once.
 - Generators v2: diffusion 20k steps with rank 16 and 32 (checkpoints at 6k and 12k); GAN with LSGAN and λL1 100 or 10 (30k steps).
 - Day-1 grid: judge recall {0.9, 0.7, 0.5} × placement margin 32 px × {diffusion, GAN} × 3 domains × seeds {0, 1}, ratio 0.25, compared on val mAP50.
-- Results: pending.
+
+#### v1 realism metrics (seed-0 sets at 100%, Inception / CLIP)
+| Domain | Set | FID | KID | CMMD | P / R / D / C |
+|---|---|---|---|---|---|
+| Cylinder2 | real train | 57.6 | .003 | .014 | .91 / .88 / .96 / 1.00 |
+| | naive | 147.7 | .067 | .175 | .35 / .78 / .26 / .87 |
+| | diffusion v1 | 95.3 | .028 | .249 | .53 / .74 / .31 / .79 |
+| | GAN v1 | 99.9 | .032 | .261 | .56 / .65 / .32 / .78 |
+| Mine | real train | 114.4 | .001 | .027 | .91 / .85 / .98 / 1.00 |
+| | naive | 143.8 | .017 | .173 | .76 / .78 / .59 / 1.00 |
+| | diffusion v1 | 138.4 | .019 | .180 | .81 / .85 / .61 / .99 |
+| | GAN v1 | 134.3 | .020 | .209 | .89 / .46 / .94 / 1.00 |
+| AquaScan | real train | 65.0 | .000 | −.001 | .88 / .92 / .92 / 1.00 |
+| | naive | 137.3 | .054 | .278 | .51 / .78 / .28 / .90 |
+| | diffusion v1 | 81.3 | .006 | .058 | .69 / .84 / .55 / .98 |
+| | GAN v1 | 78.9 | .006 | .080 | .79 / .67 / .76 / .99 |
+
+Reconstruction of val objects (SSIM / PSNR / LPIPS): diffusion: Cylinder2 .067 / 13.7 / .317, Mine .097 / 13.1 / .345, AquaScan .061 / 13.1 / .306. GAN: .090 / 14.2 / .332, .185 / 14.6 / .308, .083 / 14.1 / .369.
+- **Realism does not predict utility.** By FID and KID, generated objects are much closer to real than naive pastes (AquaScan KID .006 vs .054), yet naive is as good or better in detection. On Mine all three methods are equally far from real.
+- SSIM is low for both generators, because they draw a *plausible* object, not the masked one. Reconstruction metrics mostly measure that, and they are a weak signal here.
+
+#### Day-1 grid: val mAP50, 100% real, ratio 0.25, 2 seeds (baseline and v1 have 5 seeds)
+| Domain | Baseline | naive | diff v1 | diff r90 | diff r70 | diff r50 | GAN v1 | GAN r90 | GAN r70 | GAN r50 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| AquaScan | .728 | .711 | .692 | .707 | .711 | **.738** | .674 | .693 | .706 | .737 |
+| Cylinder2 | .443 | .465 | .442 | .464 | .431 | **.516** | .435 | .498 | .407 | .371 |
+| Mine | .368 | .372 | .320 | .302 | .282 | .275 | .333 | .342 | .355 | **.377** |
+(rXX = judge at XX% recall of real val objects; all with a placement margin of 32 px.)
+- The placement margin plus a stricter judge lift both generators above v1 on AquaScan and Cylinder2 by +.02 to +.07, roughly to baseline level.
+- Diffusion r50 is the best on AquaScan and Cylinder2 (Cylinder2 +.073 vs baseline, p=.09), but the worst on Mine. With 2 seeds and std of .03–.05, none of this is conclusive.
+- No single variant wins in all domains.
+
+#### Incident 2026-11-29 19:03
+Several folders under `/scratch/lt200304-dipmt/paweekorn/` were deleted outside our jobs (all our jobs had ended by 03:44). Lost: `inpaint_lora/` (v1 and v2), `inpaint_gan/` (v1 and v2), `judge/`, `realism_judge/`, `hf/` (SD, CLIP, FID weights), `ext/pix2pix`, `logs/`, `data_color_old/`, and recent job lists. Intact: `data/` (all synth sets), `runs/`, and `results/` (in /project).
+
+### 2026-11-30: recovery and overnight v2 sweep
+- Trained models now live in `/project/lt200304-dipmt/paweekorn/artifacts/` (`synth/paths.py: ARTIFACTS`), together with the pix2pix clone. The HF weights were downloaded again into scratch.
+- Queued:
+  - Judges: 6741623.
+  - Generators v2 (6741625): diffusion rank 16, 20k steps, checkpoints at 6k and 12k; GAN lsgan with λL1 100 and 10, 30k steps.
+  - Development grid (6741626 → 6741627): judge recall 0.5, margin 32, ratio 0.25, seeds 0 and 1, all domains, for v2d06k, v2d12k, v2d20k, v2g100 and v2g010.
+  - KID per set: 6741628.
+- Tomorrow: pick one diffusion and one GAN by val mAP50 (KID as tie-breaker), freeze them, then run the final test with 5 seeds.
+- Paper figures are generated by `tools/figures.py` (Fig. 1 gain vs. objects, Fig. 2 realism vs. utility, Tables 1–2).
