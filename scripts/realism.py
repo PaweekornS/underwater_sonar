@@ -172,6 +172,38 @@ def distribution(feat, ref, objects):
             "cmmd": cmmd(clip_r, clip_f), **prdc(inc_r, inc_f)}
 
 
+def c2st(real, fake, device, epochs=10, seed=0):
+    """Classifier two-sample test (Lopez-Paz & Oquab 2017), a development metric: a ResNet18 learns real vs.
+    synthetic patches on a 70% split (balanced by subsampling), and its AUC on the other 30% is returned.
+    0.5 means indistinguishable; 1.0 means trivially separable."""
+    rng = np.random.default_rng(seed)
+    torch.manual_seed(seed)
+    n = min(len(real), len(fake))
+    a, b = real[rng.permutation(len(real))[:n]], fake[rng.permutation(len(fake))[:n]]
+    k = int(0.7 * n)
+    xtr = jd.to_tensor(list(a[:k]) + list(b[:k]))
+    ytr = torch.tensor([1.0] * k + [0.0] * k)
+    xte = jd.to_tensor(list(a[k:]) + list(b[k:]))
+    yte = np.array([1] * (n - k) + [0] * (n - k))
+    model = jd.build_model().to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=1e-4)
+    for _ in range(epochs):
+        model.train()
+        perm = torch.randperm(len(xtr))
+        for i in range(0, len(perm), 64):
+            idx = perm[i:i + 64]
+            x = xtr[idx].flip(2) if torch.rand(1) < 0.5 else xtr[idx]
+            loss = F.binary_cross_entropy_with_logits(model(x.to(device))[:, 0], ytr[idx].to(device))
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            opt.step()
+    model.eval()
+    with torch.no_grad():
+        s = torch.cat([torch.sigmoid(model(xte[i:i + 256].to(device)))[:, 0].cpu() for i in range(0, len(xte), 256)]).numpy()
+    pos, neg = s[yte == 1], s[yte == 0]
+    return float((pos[:, None] > neg[None, :]).mean() + 0.5 * (pos[:, None] == neg[None, :]).mean())
+
+
 def reconstruction(domain, model, tag, ckpt, device):
     """Mask each real val object, redraw it, and compare inside the box (SSIM, PSNR, LPIPS)."""
     import lpips
@@ -202,6 +234,8 @@ def main():
     ap.add_argument("--recon", choices=["diffusion", "gan"], help="reconstruction metrics of this generator")
     ap.add_argument("--gen-tag", default="all_s0_p100")
     ap.add_argument("--ckpt", default="")
+    ap.add_argument("--c2st", action="store_true",
+                    help="also run the real-vs-synthetic classifier test (development metric, not reported)")
     ap.add_argument("--workers", type=int, default=0, help="accepted for scripts/slurm/*.sh; unused")
     args = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -210,10 +244,14 @@ def main():
 
     if args.set:
         feat = Features(dev)
-        ref = feat(patches(real_objects(args.domain, "val")))
+        val_objs = real_objects(args.domain, "val")
+        ref = feat(patches(val_objs))
+        real_train = patches(real_objects(args.domain, "train")) if args.c2st else None
         for s in args.set:
             objs = real_objects(args.domain, "train") if s == "real-train" else synth_objects(DATA / args.domain / "synth" / s, args.domain)
             r = {"domain": args.domain, "set": s, "n_ref": len(ref[0]), **distribution(feat, ref, objs)}
+            if args.c2st:  # real train vs. the set; for real-train itself, real train vs. real val (the 0.5 floor)
+                r["c2st_auc"] = c2st(real_train, patches(val_objs if s == "real-train" else objs), dev)
             (out / f"{args.domain}__{s.replace('/', '__')}.json").write_text(json.dumps(r, indent=2) + "\n")
             print(json.dumps(r), flush=True)
     if args.recon:

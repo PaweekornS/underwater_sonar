@@ -4,7 +4,7 @@ Paper remake: physics-aware synthetic side-scan sonar (SSS) data for small-objec
 The spec is [remake_requirements.md](remake_requirements.md). Read it before any design work.
 Work on branch `remake`. Code from before the remake (old `detection/`, `classification/`, `synthetic/`, `data/`, notebooks) was deleted from this branch on 2026-11-25; it remains on `main` if its logic is ever needed. `synth/` is the current synthetic-data code.
 
-Reply to the user in Thai. Keep code, comments, commit messages, and the paper in English.
+**Always reply to the user in Thai, in every message, including status updates and short notes** (user re-emphasised 2026-12-01; Thai is what they understand best). Keep code, comments, commit messages, and the paper in English.
 
 ## Decisions already made (do not re-ask)
 

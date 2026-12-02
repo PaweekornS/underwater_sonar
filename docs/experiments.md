@@ -158,3 +158,90 @@ Several folders under `/scratch/lt200304-dipmt/paweekorn/` were deleted outside 
   - Targets to fix up front, e.g. C2ST AUC < .90 and KID near the floor in every domain. Time box about 2–3 weeks.
 - **Phase 2, detector once at the end.** The frozen generator goes through the existing 5-seed protocol, one time only.
 - Cancelled the YOLO part of the overnight grid (6741627). Generators v2, generation and KID keep running.
+
+### 2026-12-01: phase-1 baseline (val objects, seed-0 sets at 100% real)
+KID (Inception) / C2ST AUC. v1 and speckle sets are ratio 1 (hundreds of objects); v2 and r50m32 sets are ratio 0.25 with judge recall 0.5 (27-232 objects), so their C2ST and KID are noisier and C2ST is biased down by the smaller training set. Only same-size comparisons are fair.
+
+| Set | Cylinder2 | Mine | AquaScan |
+|---|---|---|---|
+| real train (floor) | .003 / .48 | .001 / .40 | .000 / .46 |
+| naive | .067 / .97 | .018 / .92 | .054 / .99 |
+| diffusion v1 | .028 / .999 | .019 / .97 | .006 / .98 |
+| diffusion v1 + speckle | **.009 / .90** | .014 / .92 | **.004 / .91** |
+| GAN v1 | .032 / 1.00 | .020 / .98 | .006 / .99 |
+| GAN v1 + speckle | **.005** / .96 | **.013** / .94 | .006 / .98 |
+| diffusion r50m32 (v1, n small) | .053 / .97 | .024 / .98 | .016 / .73 |
+| GAN r50m32 (v1, n small) | .076 / .86 | .024 / .92 | .011 / .92 |
+| v2 diff 6k | .043 / .90 | .026 / .96 | .015 / .89 |
+| v2 diff 12k | .061 / .99 | .026 / .98 | .023 / .90 |
+| v2 diff 20k | .056 / .97 | .024 / .88 | .012 / .71 |
+| v2 GAN lsgan L1=100 | .056 / .84 | .022 / .96 | .011 / .65 |
+| v2 GAN lsgan L1=10 | .049 / .89 | .028 / .98 | .005 / .74 |
+
+- **Speckle re-injection is the first lever that works** (same objects, so the comparison is fair): diffusion C2ST .999→.90 on Cylinder2, .98→.91 on AquaScan, .97→.92 on Mine; KID on Cylinder2 .028→.009 (GAN .032→.005). The smoothness hypothesis holds in part.
+- v2 sets look better on C2ST, but they have 4-10x fewer objects than v1, so most of that gain may be the sample-size effect. They need regenerating at ratio 1 before they can be compared.
+- Sheets (`sheets/p1_<d>.jpg`): Mine diffusion objects are sharper, larger and more "rendered" than real val; GAN on Cylinder2 shows checkerboard texture and repeated vertical banding.
+
+### 2026-12-01: phase-1 targets (user decision)
+- Measure every set at ratio 1 (equal object counts), seeds 0 and 1 averaged.
+- Targets, one generator for all 3 domains: C2ST AUC < .85; KID closes ≥70% of the floor→naive gap (Cylinder2 < .022, AquaScan < .016, Mine < .006); no visible artifacts on the contact sheet.
+- Time box: freeze the best generator on 2026-12-15 even if targets are missed. Phase 2 on 2026-12-16..22. Phase-1 budget ≤150 SHr.
+- Lever order: (1) v2 at ratio 1 + speckle, (2) intensity matching to the local seabed, (3) near-native-resolution generation, (4) Mine object size/sharpness.
+
+### 2026-12-01: lever 1 submitted: v2 at ratio 1 (+ speckle)
+- Generation 6746084 (24 lines): v2 diffusion step6000 (`p1d06k`), final 20k (`p1d20k`); v2 GAN lsgan L1 100 (`p1g100`), L1 10 (`p1g010`); judge recall 0.9, margin 32, count ratio 1, seeds 0 and 1, all domains. Output `data/<d>/synth/inpaint[-gan]-p1<v>/s{0,1}_p100`.
+- Then 6746094 (singleton after it): speckle on every set (`...-speckle`), then KID/C2ST per domain on all 16 sets.
+- Judge recall 0.9 matches v1, so v2 vs v1 is now a same-size comparison.
+
+### 2026-12-01: probe of what C2ST detects; lever 2 queued
+- `tools/c2st_probe.py`: per-statistic folded AUC (real train vs. set) for simple patch statistics (levels, box/context ratio, speckle CV, Laplacian, gradients at the box edge, banding, Nyquist/checkerboard energy, zero padding). CPU job 6746216 on naive, v1 and v1+speckle. Output `results/realism/<d>__probe.json`.
+- Lever 2, `synth/level.py`: scales the generated pixels so the median of the generated seabed (outside the box) matches the real seabed in the window; multiplicative, so object contrast is kept. Steps `level` and `level-speckle` in `tools/postprocess_set.py`.
+- Job 6746220 (after 6746094): level / level-speckle on v1 diffusion and GAN, KID/C2ST, and new sheets `sheets/p1b_<d>.jpg` with the v2 speckle rows.
+
+#### Probe result (6746216): what separates generated from real
+| Set | Top statistics (folded AUC) |
+|---|---|
+| Cylinder2 diff v1 | lap_var_box .95 (box too smooth), grad_ring .87, box_p99 .80 |
+| Cylinder2 diff v1 + speckle | **box_p99 .73** (real .999 vs .953), lap_var_box .71 |
+| Cylinder2 GAN v1 → + speckle | lap_var_box .97 → .71; box_p99 .71 |
+| Mine diff / GAN + speckle | **box_p01 .65 / .66** (shadow too dark: real .031 vs .016/.012), zero_frac .58 |
+| AquaScan diff / GAN + speckle | **box_p99 .61 / .64** (real .898 vs .838/.819) |
+| naive (all domains) | row_banding .67-.87, std, levels: the pasted box is a different seabed |
+- Speckle removed the main signal (in-box texture). What is left is the object's **tone range**: highlights too dim (Cylinder2, AquaScan), shadows too dark (Mine). Seabed level (`ctx_mean`) is not a top separator, so lever 2 (`level`) is not expected to help much; it still runs (6746220) as a check.
+- New lever `synth/tone.py` (`--step speckle-tone`): quantile-map in-box pixels, in ratio to the local real seabed median, onto the pooled in-box ratios of real train objects. Job 6746231 (after 6746220): v1 diffusion and GAN, probe + KID/C2ST.
+- Single statistics top out at AUC ~.7 after speckle, while the ResNet C2ST is ~.90: the classifier combines several weak cues, so no single fix is expected to reach .85 alone.
+
+### 2026-12-01: Mine KID target (user decision)
+- If Mine KID stays far from < .006 after the levers, the Mine KID target becomes "below naive" (naive .018). Other targets unchanged.
+- `tools/p1_table.py` prints the phase-1 table (seed means, share of the floor→naive KID gap closed, target check).
+
+### 2026-12-02: phase-1 round 2 results (KID / C2ST AUC; v2 = mean of seeds 0,1 at ratio 1)
+| Set | Cylinder2 | Mine | AquaScan |
+|---|---|---|---|
+| naive | .067 / .97 | .018 / .92 | .054 / .99 |
+| **diffusion v1 + speckle** | **.009 / .90** | .014 / .92 | **.004 / .91** |
+| diffusion v1 + level + speckle | .009 / .91 | .013 / .91 | .007 / .95 |
+| diffusion v1 + speckle + tone | .012 / .97 | **.011** / .90 | .010 / .96 |
+| GAN v1 + speckle | .005 / .96 | .013 / .94 | .006 / .98 |
+| v2 diff 6k + speckle | .011 / .91 | .014 / .94 | .005 / .93 |
+| v2 diff 20k + speckle | .019 / .90 | .016 / .89 | .005 / .89 |
+| v2 GAN L1=100 + speckle | .010 / .93 | .016 / .92 | .004 / .93 |
+| v2 GAN L1=10 + speckle | .011 / .95 | .017 / .95 | .005 / .96 |
+- **No set meets C2ST < .85 in any domain.** The floor of what post-processing reaches is about .89-.92.
+- **v2 does not beat v1** at equal object counts. The earlier low v2 C2ST (.65-.74 on AquaScan) was the small-n artefact.
+- **level: rejected.** No gain, and on AquaScan it creates visible bright/dark squares (the gain is applied to the whole generated window) in the sheet `p1b_aquascan.jpg`.
+- **tone (pooled quantile map): rejected.** C2ST worse on Cylinder2 and AquaScan (.90→.97, .91→.96); the probe shows `box_p01` became the top separator (AUC .73-.84), because a pooled distribution over all objects pushes every object's shadow to the pooled extremes. Small KID gain on Mine only.
+- Mine: KID gap closed at best 40% (tone) / 22% (v1+speckle), far from .006. Under the 2026-12-01 rule, the Mine KID target becomes "below naive (.018)", which v1+speckle meets (.014).
+- Current best overall: **diffusion v1 + speckle**.
+
+### 2026-12-02: path C (user decision)
+- Try one cheap lever for 1-2 days; if it does not help, freeze diffusion (rank 16, 6k steps) + speckle and move to phase 2.
+- Lever: `tone.highlight` (`--step speckle-hl`): per object, stretch only the in-box pixels above the object's own median so its p99 ratio reaches the domain's median real-object p99 (gain ≤ 2); shadows untouched. Job 6747243 on v1 s0 and v2 6k s0/s1, with probe, KID/C2ST and sheets `p1c_<d>.jpg`.
+
+#### speckle-hl result (6747243)
+| Set | Cylinder2 | Mine | AquaScan |
+|---|---|---|---|
+| v1 + speckle → + hl | .009/.90 → .009/.89 | .014/.92 → .014/.90 | .004/.91 → .004/.91 |
+| v2 6k + speckle → + hl (2 seeds) | .011/.91 → .010/**.87** | .014/.94 → .014/.94 | .005/.93 → .005/**.89** |
+- Small, consistent C2ST gain (.00-.04), KID unchanged, no visible artefacts on `p1c_<d>.jpg`. Kept.
+- Still above C2ST .85 everywhere. Per path C, the proposed freeze is **diffusion rank 16, 6k steps (`all_s0_p100_v2r16/step6000`) + speckle + highlight**, judge recall 0.9, margin 32.
