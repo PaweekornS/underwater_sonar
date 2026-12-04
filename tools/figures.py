@@ -26,7 +26,12 @@ COLOR = {"cylinder2": "#1f77b4", "aquascan": "#2ca02c", "mine": "#d62728"}
 N_CLASSES = {"cylinder2": 2, "aquascan": 1, "mine": 2}
 # method key in the results -> (paper name, realism set prefix)
 METHODS = {"naivex1": ("Copy-paste", "naive"), "inpaintx1": ("Diffusion", "inpaint"),
-           "inpaint-ganx1": ("GAN", "inpaint-gan")}
+           "inpaint-ganx1": ("GAN", "inpaint-gan"),
+           "inpaint-p1d06k-speckle-hlx1": ("Diffusion + post", "inpaint-p1d06k-speckle-hl")}
+# phase-1 frozen generator vs. its raw output and the LoRA-rank ablation (realism only, mean of seeds 0 and 1)
+ABLATION = [("Diffusion r16, raw", "inpaint-p1d06k"), ("+ speckle", "inpaint-p1d06k-speckle"),
+            ("+ speckle + highlight", "inpaint-p1d06k-speckle-hl"), ("r64, + post", "inpaint-r64d06k-speckle-hl"),
+            ("r128, + post", "inpaint-r128d06k-speckle-hl")]
 
 
 def load(results):
@@ -84,7 +89,7 @@ def fig_gain(cells, out):
 
 def fig_realism(cells, realism, out):
     fig, ax = plt.subplots(figsize=(3.5, 2.6))
-    marker = {"Copy-paste": "s", "Diffusion": "o", "GAN": "^"}
+    marker = {"Copy-paste": "s", "Diffusion": "o", "GAN": "^", "Diffusion + post": "D"}
     for d in DOMAINS:
         for cfg, (name, prefix) in METHODS.items():
             rf = Path(realism) / f"{d}__{prefix}__s0_p100.json"
@@ -107,7 +112,9 @@ def fig_realism(cells, realism, out):
 
 def table_main(cells, out):
     rows = []
-    for cfg, name in [("none", "Real + aug. (baseline)")] + [(k, v[0]) for k, v in METHODS.items()]:
+    cfgs = [("none", "Real + aug. (baseline)")] + [(k, v[0]) for k, v in METHODS.items()]
+    cfgs += [(k[:-2] + "x0.25", v[0] + r" $\times$0.25") for k, v in METHODS.items()]
+    for cfg, name in cfgs:
         cols = []
         for d in DOMAINS:
             runs = cells.get((d, 1.0, cfg), {})
@@ -115,11 +122,12 @@ def table_main(cells, out):
             if not len(v):
                 cols.append("--")
                 continue
-            s = f"{v.mean():.3f}$\\pm${v.std(ddof=1):.3f}"
+            s = f"{v.mean():.3f}$\\pm${v.std(ddof=1):.3f}".replace("0.", ".")
             if cfg != "none":
                 a, b = paired(cells, d, 1.0, cfg)
                 p = ttest_rel(a, b).pvalue
-                s += f" ({'+' if (a - b).mean() >= 0 else '$-$'}{abs((a - b).mean()):.3f}{'$^*$' if p < 0.05 else ''})"
+                delta = f"{abs((a - b).mean()):.3f}".replace("0.", ".")
+                s += f" ({'+' if (a - b).mean() >= 0 else '$-$'}{delta}{'$^*$' if p < 0.05 else ''})"
             cols.append(s)
         rows.append(f"{name} & " + " & ".join(cols) + r" \\")
     head = r"\begin{tabular}{lccc}" "\n" r"\toprule" "\n" r"Method & Cylinder2 & AquaScan-1K & Mine \\" "\n" r"\midrule"
@@ -140,6 +148,22 @@ def table_realism(realism, out):
             r"Domain & Set & FID$\downarrow$ & KID$\downarrow$ & CMMD$\downarrow$ & P$\uparrow$ & R$\uparrow$ & "
             r"D$\uparrow$ & C$\uparrow$ \\" "\n" r"\midrule")
     (out / "table_realism.tex").write_text(head + "\n" + "\n".join(rows) + "\n" + r"\bottomrule" + "\n" + r"\end{tabular}" + "\n")
+
+
+def table_ablation(realism, out):
+    """KID and coverage (mean of seeds 0, 1) for the post-processing steps and LoRA rank of the frozen generator.
+    C2ST is a development metric only and is not reported."""
+    rows = []
+    for name, prefix in ABLATION:
+        cols = []
+        for d in DOMAINS:
+            rs = [json.loads(f.read_text()) for f in Path(realism).glob(f"{d}__{prefix}__s[01]_p100.json")]
+            cols.append(f"{np.mean([r['kid'] for r in rs]):.3f} / {np.mean([r['coverage'] for r in rs]):.2f}"
+                        if rs else "--")
+        rows.append(f"{name} & " + " & ".join(cols) + r" \\")
+    head = (r"\begin{tabular}{lccc}" "\n" r"\toprule" "\n"
+            r"Variant (KID$\downarrow$ / C$\uparrow$) & Cylinder2 & AquaScan-1K & Mine \\" "\n" r"\midrule")
+    (out / "table_ablation.tex").write_text(head + "\n" + "\n".join(rows) + "\n" + r"\bottomrule" + "\n" + r"\end{tabular}" + "\n")
 
 
 def write_table(out, name, spec, header, rows):
@@ -200,6 +224,7 @@ def main():
     fig_realism(cells, Path(args.results) / "realism", out)
     table_main(cells, out)
     table_realism(Path(args.results) / "realism", out)
+    table_ablation(Path(args.results) / "realism", out)
     table_data(args.splits, out)
     table_forward(cells, out)
     print("written to", out)

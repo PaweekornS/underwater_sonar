@@ -245,3 +245,35 @@ KID (Inception) / C2ST AUC. v1 and speckle sets are ratio 1 (hundreds of objects
 | v2 6k + speckle → + hl (2 seeds) | .011/.91 → .010/**.87** | .014/.94 → .014/.94 | .005/.93 → .005/**.89** |
 - Small, consistent C2ST gain (.00-.04), KID unchanged, no visible artefacts on `p1c_<d>.jpg`. Kept.
 - Still above C2ST .85 everywhere. Per path C, the proposed freeze is **diffusion rank 16, 6k steps (`all_s0_p100_v2r16/step6000`) + speckle + highlight**, judge recall 0.9, margin 32.
+
+### 2026-12-02: LoRA rank test before freezing (user request)
+- Question: is rank 16 too small to learn the SSS domain? Train rank 64 and 128 (lora_alpha = rank), 12k steps, checkpoints 6k and 12k (6747462) → generate ratio 1, seeds 0,1, judge 0.9, margin 32 (6747463) → speckle-hl, KID/C2ST, sheets `p1r_<d>.jpg` (6747464).
+- Decision rule: adopt a higher rank if C2ST drops by ≥ .03 with KID and coverage no worse; otherwise freeze rank 16 6k.
+
+#### Rank result (6747462-4; KID / C2ST, speckle-hl, 2 seeds)
+| Set | Cylinder2 | Mine | AquaScan |
+|---|---|---|---|
+| **rank 16, 6k** | **.010 / .87** | .014 / .94 | **.005 / .89** |
+| rank 64, 6k | .012 / .89 | .014 / .93 | .010 / .92 |
+| rank 64, 12k | .019 / .88 | .018 / .90 | .008 / .90 |
+| rank 128, 6k | .014 / .87 | .014 / .93 | .007 / .90 |
+| rank 128, 12k | .020 / .89 | .017 / .92 | .009 / .93 |
+- No higher rank lowers C2ST by ≥ .03; KID is equal or worse everywhere, and worse with more steps (12k: Mine KID back at naive level, .017-.018). Sheet `p1r_mine.jpg`: rank 64 6k shows blocky artefacts; 12k objects look sharper and more "rendered". With ~1.4k training objects, more capacity overfits rather than learning more of the domain.
+- **Phase 1 frozen (rule met): diffusion LoRA rank 16, 6k steps (`all_s0_p100_v2r16/step6000`) + speckle + highlight, judge recall 0.9, margin 32.**
+
+### 2026-12-03: phase 2 submitted (frozen generator, detector once)
+- Set `inpaint-p1d06k-speckle-hl` (rank 16 6k + speckle + highlight, judge 0.9, margin 32), seeds 0-4 at ratio 1; ratio 0.25 subsamples it (`train.py --ratio`).
+- 6757446 generate seeds 2-4 → 6757447 speckle-hl → 6757448 YOLO11n, 100% real, ratio 1 and 0.25, 5 seeds, 3 domains (30 runs). Baseline and naive (×1, ×0.25) reuse the existing 5-seed results.
+- Reported on test once; mAP50 primary, mAP50-95 alongside, paired t-test vs baseline and naive.
+
+### 2026-12-04: phase 2 result (test mAP50, YOLO11n, 100% real, 5 seeds; Δ vs baseline, * p<.05)
+| Method | Cylinder2 | AquaScan | Mine |
+|---|---|---|---|
+| Baseline | .551 | .782 | .498 |
+| Copy-paste ×1 / ×0.25 | −.002 / +.008 | −.038* / −.010 | −.086* / −.072 |
+| Diffusion v1 ×1 / ×0.25 | −.021 / −.013 | −.064* / −.017 | −.183* / −.108* |
+| **Diffusion + post (frozen) ×1 / ×0.25** | −.063 / **+.014** | −.085* / −.027 | −.185* / −.114* |
+- All 30 runs completed the full 3,200 steps (6757448).
+- The most realistic generator (lowest KID in every domain) does not help, and at ratio 1 it is the worst or tied-worst method. vs naive: Mine ×1 −.099 (p=.02); others n.s. vs diffusion v1: no significant difference except Cylinder2 ×0.25 (+.027, p=.04).
+- mAP50-95 agrees (Mine −.148 and AquaScan −.055 vs baseline, p ≤ .01).
+- **Conclusion: phase-1 realism gains (KID .028→.010 on Cylinder2) bought no detection gain.** This strengthens the paper's central claim: realism, as measured, does not predict utility.
